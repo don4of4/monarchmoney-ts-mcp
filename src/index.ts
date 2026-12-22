@@ -10,8 +10,13 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { config } from 'dotenv';
 import { z } from 'zod';
+import { fileURLToPath } from 'url';
 
-config();
+// Load the .env that sits next to this package, not whatever the launcher's
+// cwd happens to be, and let it win over values the MCP client passes in.
+// The login refresh script rewrites MONARCH_TOKEN in that file only, so a
+// token copied into a client config goes stale and must not shadow it.
+config({ path: fileURLToPath(new URL('../.env', import.meta.url)), override: true });
 
 // Globally redirect ALL console output to stderr to prevent JSON-RPC protocol issues
 // This must be done before importing MonarchClient
@@ -640,6 +645,18 @@ class MonarchMcpServer {
       return String(result);
     }
 
+    // Handle paginated transaction results {transactions, totalCount, hasMore, ...}
+    // (getTransactions / getHiddenTransactions return an object, not an array)
+    if (result && Array.isArray(result.transactions) &&
+        (result.totalCount !== undefined || result.hasMore !== undefined)) {
+      const formatted = this.formatTransactions(result.transactions, originalArgs);
+      const shown = result.transactions.length;
+      const totalNote = result.totalCount !== undefined
+        ? `\n\n_Showing ${shown} of ${result.totalCount} total (offset ${result.offset ?? 0})._`
+        : '';
+      return formatted + totalNote;
+    }
+
     // Handle arrays (like accounts, transactions)
     if (Array.isArray(result)) {
       return this.formatArrayResult(toolName, result, originalArgs);
@@ -730,8 +747,15 @@ class MonarchMcpServer {
 
       // Criteria
       const criteria: string[] = [];
+      const critStr = (arr: any[]) => arr.map((c: any) => `${c.operator} "${c.value}"`).join(' OR ');
       if (rule.merchantCriteria?.length) {
-        criteria.push(`Merchant ${rule.merchantCriteria.map((c: any) => `${c.operator} "${c.value}"`).join(' OR ')}`);
+        criteria.push(`Merchant ${critStr(rule.merchantCriteria)}`);
+      }
+      if (rule.merchantNameCriteria?.length) {
+        criteria.push(`Merchant name ${critStr(rule.merchantNameCriteria)}`);
+      }
+      if (rule.originalStatementCriteria?.length) {
+        criteria.push(`Statement ${critStr(rule.originalStatementCriteria)}`);
       }
       if (rule.amountCriteria) {
         const ac = rule.amountCriteria;
@@ -744,10 +768,15 @@ class MonarchMcpServer {
       }
       if (rule.categories?.length) {
         criteria.push(`Categories: ${rule.categories.map((c: any) => c.name).join(', ')}`);
+      } else if (rule.categoryIds?.length) {
+        criteria.push(`CategoryIds: ${rule.categoryIds.join(', ')}`);
       }
       if (rule.accounts?.length) {
         criteria.push(`Accounts: ${rule.accounts.map((a: any) => a.displayName).join(', ')}`);
+      } else if (rule.accountIds?.length) {
+        criteria.push(`AccountIds: ${rule.accountIds.join(', ')}`);
       }
+      if (rule.criteriaOwnerIsJoint) criteria.push('Owner: joint');
       if (criteria.length) {
         parts.push(`  Match: ${criteria.join(' AND ')}`);
       }
@@ -762,6 +791,7 @@ class MonarchMcpServer {
       if (rule.setHideFromReportsAction) actions.push('Hide from reports');
       if (rule.linkGoalAction) actions.push(`Link goal → ${rule.linkGoalAction.name}`);
       if (rule.needsReviewByUserAction) actions.push(`Needs review by → ${rule.needsReviewByUserAction.displayName}`);
+      if (rule.splitTransactionsAction?.splitsInfo?.length) actions.push(`Split → ${rule.splitTransactionsAction.splitsInfo.length} parts`);
       if (actions.length) {
         parts.push(`  Actions: ${actions.join(', ')}`);
       }
