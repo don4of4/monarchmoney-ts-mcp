@@ -3,14 +3,13 @@
 [![npm version](https://badge.fury.io/js/monarchmoney.svg)](https://badge.fury.io/js/monarchmoney)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A powerful **Model Context Protocol (MCP) server** that provides AI assistants with seamless access to MonarchMoney personal finance data. This server dynamically discovers and exposes the account, transaction, budget and other data methods of the [MonarchMoney TypeScript SDK](https://github.com/keithah/monarchmoney-ts), enabling comprehensive financial data analysis through natural language queries.
+A powerful **Model Context Protocol (MCP) server** that provides AI assistants with seamless access to MonarchMoney personal finance data. It reads accounts, transactions, budgets, cash flow and recurring payments through the [MonarchMoney TypeScript SDK](https://github.com/don4of4/monarchmoney-ts), and can manage transaction rules.
 
 ## 🌟 **Key Features**
 
-### 🔄 **Dynamic Method Discovery**
-- **Discovers the data methods** of the MonarchMoney TypeScript SDK
-- **70+ tools available** across accounts, transactions, budgets, categories, cashflow, recurring, institutions, and insights
-- **Session, cache and raw GraphQL methods are not tools**, and neither is deleting every transaction rule at once
+### 🧰 **A fixed list of tools**
+- **27 reads and 4 changes**, each with its own arguments and output (`src/tools.ts`)
+- **The only changes are to transaction rules**: create, update, delete one, reorder
 - **Tools carry MCP hints** (`readOnlyHint`, `destructiveHint`) so a client can ask before a change
 
 ### 🚀 **Context-Optimized Performance**
@@ -70,126 +69,56 @@ Add to your Claude Desktop config file:
 }
 ```
 
-## 🛠️ **Available Tools** (70+ Operations)
+## 🛠️ **Available Tools**
 
-The MCP server dynamically exposes the data methods of the MonarchMoney SDK with intelligent context optimization:
+### Overview
+- `accounts_getBalanceTrends` - Get total assets, liabilities and net worth, and how much each changed over a period
+- `budget_getVarianceSummary` - Get budget vs actual spending summary (over/under budget categories)
+- `spending_getByCategoryMonth` - Get spending by category for one month (ultra-compact format). Transfers and card payments are not spending
+- `insights_getQuickStats` - Get net worth and this month's spending and income in one line
 
-### 🎯 **Context-Optimized Summary Tools** (Ultra-compact responses)
-- `insights_getQuickStats` - One-line financial overview ("💰 $52,345 • ⬇️ -$3,200 • 📊 14 accounts")
-- `spending_getByCategoryMonth` - Top spending categories summary
-- `accounts_getBalanceTrends` - Account balance trends summary
-- `transactions_smartQuery` - Natural language transaction search ("last 3 Amazon charges")
-- `cashflow_getSummaryLine` - Income vs expenses one-liner
+### Accounts
+- `get_accounts` - Get all MonarchMoney accounts (same as accounts_getAll)
+- `accounts_getAll` - Get all MonarchMoney accounts with their balances. Use verbosity "detailed" for account IDs
+- `accounts_getById` - Get one account by ID
+- `accounts_getHistory` - Get the daily balance of one account
+- `accounts_getNetWorthHistory` - Get net worth, assets and liabilities by day
 
-### 📊 **Account Management** (15+ tools)
-- `accounts_getAll` - All accounts with verbosity control (brief/detailed)
-- `accounts_getById` - Specific account details
-- `accounts_getBalanceHistory` - Balance trends over time
-- `accounts_getNetWorthHistory` - Net worth progression
-- `accounts_updateAccount` - Modify account settings
-- `accounts_createManualAccount` - Add manual accounts
-- `accounts_deleteAccount` - Remove accounts
-- `accounts_getAccountGroups` - Account groupings
-- `accounts_setAccountGroup` - Organize accounts
-- `accounts_getAccountSubtypes` - Account type details
-- `accounts_getHoldings` - Investment holdings
-- `accounts_getHoldingDetails` - Individual holding info
-- `accounts_refreshAccount` - Force account sync
-- `accounts_getCredentials` - Account connection status
-- `accounts_updateCredentials` - Fix connection issues
+### Transactions
+- `transactions_getTransactions` - Get transactions, newest first, with filtering options
+- `transactions_smartQuery` - Smart transaction search using natural language queries (e.g., "last 3 Amazon charges", "largest transactions this month")
+- `transactions_getTransactionDetails` - Get everything about one transaction, including splits, tags and notes
+- `transactions_getTransactionsSummaryCard` - Get the number of transactions in Monarch
+- `transactions_getMerchants` - Get merchants, the ones with most transactions first
+- `transactions_getTransactionTags` - Get all transaction tags with how often each is used
+- `transactions_getTransactionRules` - Get all transaction rules with criteria and actions
+- `transactions_createTransactionRule` - Create a new transaction rule with match criteria and actions (changes data)
+- `transactions_updateTransactionRule` - Update an existing transaction rule by ID (changes data)
+- `transactions_deleteTransactionRule` - Delete a transaction rule by ID (changes data)
+- `transactions_updateTransactionRuleOrder` - Change the priority order of a transaction rule (changes data)
 
-### 💳 **Transaction Operations** (25+ tools)
-- `transactions_getTransactions` - Filtered transaction search
-- `transactions_getTransactionDetails` - Complete transaction info
-- `transactions_createTransaction` - Add new transactions
-- `transactions_updateTransaction` - Edit transactions
-- `transactions_deleteTransaction` - Remove transactions
-- `transactions_bulkUpdateTransactions` - Batch modifications
-- `transactions_getTransactionRules` - Automation rules
-- `transactions_createTransactionRule` - Set up auto-categorization
-- `transactions_updateTransactionRule` - Modify rules
-- `transactions_deleteTransactionRule` - Remove rules
-- `transactions_getTransactionSplits` - Split transaction details
-- `transactions_createTransactionSplit` - Split transactions
-- `transactions_updateTransactionSplit` - Modify splits
-- `transactions_deleteTransactionSplit` - Remove splits
-- `transactions_getTransactionTags` - Transaction tags
-- `transactions_addTransactionTag` - Tag transactions
-- `transactions_removeTransactionTag` - Remove tags
-- `transactions_getReceipts` - Transaction receipts
-- `transactions_uploadReceipt` - Add receipt images
-- `transactions_deleteReceipt` - Remove receipts
-- `transactions_categorizeTransaction` - Auto-categorize
-- `transactions_getTransactionsByAccount` - Account-specific transactions
-- `transactions_getTransactionsByCategory` - Category filtering
-- `transactions_getTransactionsByMerchant` - Merchant filtering
-- `transactions_searchTransactions` - Text search
+### Budget and cash flow
+- `budgets_getBudgets` - Get planned and actual amounts for one month, by category group and category
+- `cashflow_getCashflow` - Get income, expenses and savings for a period, with the total of every category
+- `cashflow_getCashflowSummary` - Get total income, expenses and savings for a period
 
-### 💰 **Budget Management** (12+ tools)
-- `budgets_getBudgets` - All budget information
-- `budgets_createBudget` - Create new budgets
-- `budgets_updateBudget` - Modify existing budgets
-- `budgets_deleteBudget` - Remove budgets
-- `budgets_getBudgetSummary` - Budget vs actual performance
-- `budgets_getBudgetByCategory` - Category-specific budgets
-- `budgets_setBudgetAmount` - Update budget amounts
-- `budgets_getBudgetHistory` - Budget changes over time
-- `budgets_getBudgetVariance` - Over/under spending analysis
-- `budgets_rolloverBudget` - Budget period transitions
-- `budgets_getBudgetAlerts` - Budget notifications
-- `budgets_setBudgetAlert` - Configure budget warnings
+### Categories and tags
+- `categories_getCategories` - Get all transaction categories. Use verbosity "detailed" for category IDs
+- `categories_getCategoryGroups` - Get all category groups with the categories in each
+- `categories_getTags` - Get all transaction tags
 
-### 🏷️ **Category Organization** (10+ tools)
-- `categories_getCategories` - All transaction categories
-- `categories_createCategory` - Add new categories
-- `categories_updateCategory` - Modify categories
-- `categories_deleteCategory` - Remove categories
-- `categories_getCategoryGroups` - Category hierarchies
-- `categories_setCategoryGroup` - Organize categories
-- `categories_getCategoryRules` - Auto-categorization rules
-- `categories_setCategoryIcon` - Visual customization
-- `categories_getCategorySpending` - Spending by category
-- `categories_mergCategories` - Combine categories
+### Recurring payments
+- `recurring_getRecurringStreams` - Get recurring income/expense streams
+- `recurring_getUpcomingRecurringItems` - Get recurring payments and income expected in a period, with the ones already paid
 
-### 💸 **Cashflow Analysis** (8+ tools)
-- `cashflow_getCashflowSummary` - Income vs expenses overview
-- `cashflow_getCashflowWidget` - Dashboard visualization data
-- `cashflow_getIncomeStreams` - All income sources
-- `cashflow_getExpenseStreams` - All expense categories
-- `cashflow_getCashflowByMonth` - Monthly cashflow trends
-- `cashflow_getCashflowByCategory` - Category breakdown
-- `cashflow_getAverageCashflow` - Historical averages
-- `cashflow_forecastCashflow` - Future projections
+### Institutions
+- `institutions_getInstitutions` - Get the financial institutions that are connected
+- `institutions_getInstitutionSettings` - Get every bank connection, whether it needs attention, and its accounts
 
-### 🔄 **Recurring Transactions** (7+ tools)
-- `recurring_getRecurringStreams` - All recurring items
-- `recurring_createRecurringStream` - Set up new recurring
-- `recurring_updateRecurringStream` - Modify recurring items
-- `recurring_deleteRecurringStream` - Remove recurring
-- `recurring_getRecurringByCategory` - Category-based recurring
-- `recurring_pauseRecurringStream` - Temporarily disable
-- `recurring_resumeRecurringStream` - Re-enable recurring
+### Profile
+- `get_me` - Get current user profile information
 
-### 🏦 **Institution Management** (6+ tools)
-- `institutions_getInstitutions` - All connected banks
-- `institutions_getInstitutionAccounts` - Institution-specific accounts
-- `institutions_addInstitution` - Connect new banks
-- `institutions_updateInstitution` - Modify connections
-- `institutions_removeInstitution` - Disconnect banks
-- `institutions_refreshInstitution` - Force sync
-
-### 📈 **Advanced Insights** (8+ tools)
-- `insights_getNetWorthHistory` - Wealth tracking over time
-- `insights_getSpendingByCategory` - Detailed spending analysis
-- `insights_getIncomeVsExpenses` - Comprehensive income analysis
-- `insights_getSpendingTrends` - Spending pattern analysis
-- `insights_getIncomeTrends` - Income pattern analysis
-- `insights_getTopMerchants` - Most frequent vendors
-- `insights_getUnusualSpending` - Anomaly detection
-- `insights_getMonthlyComparison` - Month-over-month analysis
-
-### 👤 **User & Profile**
-- `get_me` - Current user information and preferences
+Editing transactions, accounts, categories, tags, budgets and goals is not offered: the SDK's calls for them are rejected by Monarch or were never shown to work.
 
 ## 🧠 **Smart Context Management**
 
@@ -272,7 +201,12 @@ npm start           # Start MCP server
 ```
 monarchmoney-ts-mcp/
 ├── src/
-│   └── index.ts              # Main MCP server with dynamic discovery
+│   ├── index.ts              # MCP server, sign-in and session renewal
+│   ├── tools.ts              # Every tool: arguments, call, output
+│   ├── queries.ts            # Queries the SDK has no working version of
+│   ├── format.ts             # How answers are printed
+│   ├── smart-query.ts        # Natural language to filters
+│   └── dates.ts              # Months and days in local time
 ├── tests/
 │   └── server-tools.test.ts  # Runs the server class against a fake API
 ├── .github/workflows/
@@ -285,42 +219,10 @@ monarchmoney-ts-mcp/
 
 ## 🏗️ **Architecture**
 
-### Dynamic Method Discovery
-The MCP server uses **runtime reflection** to discover the methods of each API module:
+### Tool table
+`src/tools.ts` holds one entry per tool: its arguments, the call it makes and how the answer is printed. A method of the SDK without an entry is not offered and cannot be called. To add a tool, add an entry, and check first that Monarch accepts the query: many queries in the SDK get HTTP 400.
 
-```typescript
-// Automatically discovers all API modules and methods
-const apiModules = [
-  { name: 'accounts', client: this.monarchClient.accounts },
-  { name: 'transactions', client: this.monarchClient.transactions },
-  // ... all modules
-];
-
-// Dynamically creates MCP tools for each method
-apiModules.forEach(({ name: moduleName, client }) => {
-  const methodNames = Object.getOwnPropertyNames(Object.getPrototypeOf(client))
-    .filter(name => typeof client[name] === 'function');
-  // Create tools for each method...
-});
-```
-
-### Smart Parameter Handling
-Automatically generates appropriate input schemas based on method names:
-
-```typescript
-// Transaction methods get comprehensive filtering options
-if (methodName.includes('Transactions')) {
-  return {
-    properties: {
-      limit: { type: 'number', description: 'Maximum results' },
-      startDate: { type: 'string', description: 'Start date (YYYY-MM-DD)' },
-      accountIds: { type: 'array', description: 'Filter by accounts' },
-      verbosity: { type: 'string', enum: ['brief', 'summary', 'detailed'] },
-      // ... more filters
-    }
-  };
-}
-```
+`src/queries.ts` holds the queries for which the SDK has no working version.
 
 ### Natural Language Query Processing
 Converts human language to efficient API calls:
@@ -403,12 +305,12 @@ This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) 
 
 ## 📊 **Project Stats**
 
-- **70+ Dynamic Tools** - Complete MonarchMoney API coverage
+- **31 tools** - Reads across MonarchMoney, and changes to transaction rules only
 - **99% Context Reduction** - Pre-aggregated summary tools
 - **Smart Query Parsing** - Natural language to GraphQL optimization
 - **3 Verbosity Levels** - Brief/Summary/Detailed responses
 - **Zero Context Overflow** - Maintain long conversations
-- **Dynamic discovery** - New SDK data methods appear as tools
+- **Fixed tool list** - A new SDK method becomes a tool only when it is added to `src/tools.ts`
 - **Enterprise Security** - AES-256 encryption, MFA support
 - **Production Ready** - Comprehensive error handling, logging
 
