@@ -1,20 +1,6 @@
-// Jest setup file for global test configuration
+import { jest } from '@jest/globals';
 
-// Mock console methods to reduce noise in tests
-global.console = {
-  ...console,
-  // Uncomment to ignore specific log levels
-  // log: jest.fn(),
-  // debug: jest.fn(),
-  // info: jest.fn(),
-  // warn: jest.fn(),
-  // error: jest.fn(),
-};
+// ES modules do not get the `jest` global, and the tests here use it.
+(globalThis as any).jest = jest;
 
-// Set test timeout
 jest.setTimeout(10000);
-
-// Mock Date for consistent testing if needed
-// const mockDate = new Date('2024-01-15T12:00:00Z');
-// global.Date = jest.fn(() => mockDate) as any;
-// Object.assign(global.Date, Date);

@@ -10,6 +10,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { config } from 'dotenv';
 import { z } from 'zod';
+import { realpathSync } from 'fs';
 import { fileURLToPath } from 'url';
 
 // Load the .env that sits next to this package, not whatever the launcher's
@@ -20,13 +21,6 @@ config({ path: fileURLToPath(new URL('../.env', import.meta.url)), override: tru
 
 // Globally redirect ALL console output to stderr to prevent JSON-RPC protocol issues
 // This must be done before importing MonarchClient
-const originalConsole = {
-  log: console.log,
-  info: console.info,
-  warn: console.warn,
-  debug: console.debug
-};
-
 console.log = (...args: any[]) => console.error(...args);
 console.info = (...args: any[]) => console.error(...args);
 console.warn = (...args: any[]) => console.error(...args);
@@ -49,12 +43,33 @@ const ConfigSchema = z.object({
   { message: 'Either MONARCH_TOKEN or both MONARCH_EMAIL and MONARCH_PASSWORD are required' }
 );
 
-class MonarchMcpServer {
-  private server: Server;
+// The SDK client also carries session, cache and raw GraphQL methods. Those are
+// not tools: some return or replace the session token. Only these are offered.
+const CLIENT_TOOLS = ['get_me', 'get_accounts'];
+
+// SDK methods that are never offered as a tool. Deleting every rule takes no
+// arguments, so a single mistaken call could not be stopped or undone.
+const EXCLUDED_TOOLS = ['transactions_deleteAllTransactionRules'];
+
+// Hints a client can use to decide when to ask before running a tool. Anything
+// that is not plainly a read or a plain addition counts as destructive.
+function toolAnnotations(toolName: string) {
+  const method = CLIENT_TOOLS.includes(toolName) ? toolName : toolName.slice(toolName.indexOf('_') + 1);
+  if (/^(get|is[A-Z]|smartQuery$)/.test(method)) {
+    return { readOnlyHint: true };
+  }
+  const onlyAdds =
+    /^(create|add|requestRefresh$)/.test(method) &&
+    method !== 'createTransactionRule'; // can rewrite existing transactions
+  return { readOnlyHint: false, destructiveHint: !onlyAdds };
+}
+
+export class MonarchMcpServer {
+  readonly server: Server;
   private monarchClient: any;
   private isAuthenticated = false;
 
-  constructor() {
+  constructor(monarchClient?: any) {
     this.server = new Server(
       {
         name: 'monarchmoney-mcp',
@@ -67,7 +82,7 @@ class MonarchMcpServer {
       }
     );
 
-    this.monarchClient = new MonarchClient({
+    this.monarchClient = monarchClient ?? new MonarchClient({
       baseURL: 'https://api.monarch.com',
       timeout: 30000,
     });
@@ -161,16 +176,7 @@ class MonarchMcpServer {
     });
 
     // Add direct client methods (like get_me)
-    const directMethods = Object.getOwnPropertyNames(Object.getPrototypeOf(this.monarchClient))
-      .filter(name => 
-        name !== 'constructor' && 
-        typeof this.monarchClient[name] === 'function' &&
-        !name.startsWith('_') &&
-        name !== 'login' && // Skip auth methods
-        name !== 'interactiveLogin'
-      );
-
-    directMethods.forEach(methodName => {
+    CLIENT_TOOLS.forEach(methodName => {
       tools.push({
         name: methodName,
         description: `${this.generateMethodDescription('client', methodName)}`,
@@ -245,7 +251,9 @@ class MonarchMcpServer {
 
     summaryTools.forEach(tool => tools.push(tool));
 
-    return tools;
+    return tools
+      .filter(tool => !EXCLUDED_TOOLS.includes(tool.name))
+      .map(tool => ({ ...tool, annotations: toolAnnotations(tool.name) }));
   }
 
   private generateMethodDescription(moduleName: string, methodName: string): string {
@@ -271,7 +279,6 @@ class MonarchMcpServer {
       'transactions_updateTransactionRule': 'Update an existing transaction rule by ID',
       'transactions_deleteTransactionRule': 'Delete a transaction rule by ID',
       'transactions_updateTransactionRuleOrder': 'Change the priority order of a transaction rule',
-      'transactions_deleteAllTransactionRules': 'Delete ALL transaction rules (use with extreme caution)',
       
       // Budgets
       'budgets_getBudgets': 'Get budget information',
@@ -371,9 +378,6 @@ class MonarchMcpServer {
         required: ['ruleId', 'order'],
       };
     }
-    if (methodName === 'deleteAllTransactionRules') {
-      return { type: 'object', properties: {} };
-    }
     if (methodName === 'getTransactionRules') {
       return { type: 'object', properties: {} };
     }
@@ -450,6 +454,11 @@ class MonarchMcpServer {
   }
 
   private async callDynamicMethod(toolName: string, args: any): Promise<any> {
+    // A name that is not in the tool list must not reach the client.
+    if (!this.discoverAvailableTools().some(tool => tool.name === toolName)) {
+      throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${toolName}`);
+    }
+
     // Handle special smart query tool
     if (toolName === 'transactions_smartQuery') {
       return await this.handleSmartTransactionQuery(args.query);
@@ -846,7 +855,7 @@ class MonarchMcpServer {
   }
 
   private formatTransactions(transactions: any[], originalArgs?: any): string {
-    let processedTransactions = [...transactions];
+    const processedTransactions = [...transactions];
     const verbosity = originalArgs?.verbosity || 'summary';
 
     // Apply post-processing sorting if requested
@@ -1105,7 +1114,6 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
       'transactions_getTransactionsSummary',
       'transactions_getTransactionsSummaryCard',
       'transactions_getTransactionRules',
-      'transactions_deleteAllTransactionRules',
       'budgets_getBudgets',
       'categories_getCategories',
       'cashflow_getCashflowSummary',
@@ -1204,7 +1212,7 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
     }
 
     try {
-      const config = ConfigSchema.parse(process.env);
+      ConfigSchema.parse(process.env);
     } catch (configError) {
       throw new McpError(
         ErrorCode.InvalidRequest,
@@ -1275,8 +1283,10 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
   }
 }
 
-const server = new MonarchMcpServer();
-server.run().catch((error) => {
-  console.error('Fatal error in main():', error);
-  process.exit(1);
-});
+// Start only when run as a program, so tests can import the class.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  new MonarchMcpServer().run().catch((error) => {
+    console.error('Fatal error in main():', error);
+    process.exit(1);
+  });
+}

@@ -12,8 +12,7 @@ import {
   getOptimizedQueries,
   calculateOptimalVerbosity,
   RESPONSE_SIZE_ESTIMATES,
-  OptimizedResponseFormatter,
-  VerbosityLevel
+  OptimizedResponseFormatter
 } from '../src/optimized-queries';
 
 describe('Optimized GraphQL Queries', () => {
@@ -164,7 +163,7 @@ describe('Response Formatters', () => {
       expect(result).toContain('Chase Checking');
       expect(result).toContain('Savings Account');
       expect(result).toContain('$5,234');
-      expect(result).toMatch(/\$15,678[\.,]9?/);
+      expect(result).toMatch(/\$15,678[.,]9?/);
       expect(result).toContain('Total: $20,913');
       expect(result.length).toBeLessThan(500);
     });
@@ -211,8 +210,8 @@ describe('Response Formatters', () => {
 
       expect(result).toMatch(/1\/1[45]\/2024 - Amazon/);
       expect(result).toMatch(/1\/1[34]\/2024 - Starbucks/);
-      expect(result).toMatch(/-\$45[\.,]?67?/);
-      expect(result).toMatch(/-\$12[\.,]?34?/);
+      expect(result).toMatch(/-\$45[.,]?67?/);
+      expect(result).toMatch(/-\$12[.,]?34?/);
       expect(result).toContain('Shopping');
       expect(result).toContain('Dining');
     });
@@ -228,7 +227,7 @@ describe('Response Formatters', () => {
       expect(result).toContain('💳 **Transaction Summary**');
       expect(result).toContain('**Amazon**');
       expect(result).toContain('Account: Chase Checking (...1234)');
-      expect(result).toMatch(/\*\*Total Transaction Volume: \$58[\.,]?0?1?\*\*/);
+      expect(result).toMatch(/\*\*Total Transaction Volume: \$58[.,]?0?1?\*\*/);
     });
 
     test('handles empty transactions array', () => {

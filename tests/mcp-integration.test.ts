@@ -2,7 +2,6 @@
  * Unit tests for MCP integration with optimizations
  */
 
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 
 // Mock data for testing
 const mockAccounts = [
@@ -182,7 +181,6 @@ describe('MCP Integration Tests', () => {
           'standard': 800
         };
 
-        const ultraLightSize = estimates['ultra-light'] * itemCount;
         const lightSize = estimates['light'] * itemCount;
         const standardSize = estimates['standard'] * itemCount;
 
@@ -216,7 +214,6 @@ describe('MCP Integration Tests', () => {
     });
 
     test('formats smart query results with context', () => {
-      const transactions = mockTransactions.slice(0, 1);
       const originalQuery = 'last 3 Amazon charges';
 
       // Mock the formatting that would happen in formatTransactions
@@ -237,9 +234,7 @@ describe('MCP Integration Tests', () => {
     });
 
     test('handles complex queries with multiple criteria', () => {
-      const complexQuery = 'last 5 Amazon charges over $50 this month';
-
-      // Test that the query would be parsed into the correct arguments
+      // Test that 'last 5 Amazon charges over $50 this month' would be parsed into the correct arguments
       const expectedArgs = {
         limit: 5,
         search: 'amazon',
