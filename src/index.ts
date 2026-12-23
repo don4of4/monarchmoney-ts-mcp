@@ -17,7 +17,9 @@ import { fileURLToPath } from 'url';
 // cwd happens to be, and let it win over values the MCP client passes in.
 // The login refresh script rewrites MONARCH_TOKEN in that file only, so a
 // token copied into a client config goes stale and must not shadow it.
-config({ path: fileURLToPath(new URL('../.env', import.meta.url)), override: true });
+const ENV_FILE = fileURLToPath(new URL('../.env', import.meta.url));
+const loadEnv = (path: string) => config({ path, override: true });
+loadEnv(ENV_FILE);
 
 // Globally redirect ALL console output to stderr to prevent JSON-RPC protocol issues
 // This must be done before importing MonarchClient
@@ -64,12 +66,18 @@ function toolAnnotations(toolName: string) {
   return { readOnlyHint: false, destructiveHint: !onlyAdds };
 }
 
+// Monarch refused the session, or the SDK no longer has one to send.
+function isAuthError(error: any): boolean {
+  return error?.code === 'AUTH_ERROR' || error?.code === 'SESSION_EXPIRED' || error?.statusCode === 401;
+}
+
 export class MonarchMcpServer {
   readonly server: Server;
   private monarchClient: any;
   private isAuthenticated = false;
+  private tokenInUse?: string;
 
-  constructor(monarchClient?: any) {
+  constructor(monarchClient?: any, private envFile = ENV_FILE) {
     this.server = new Server(
       {
         name: 'monarchmoney-mcp',
@@ -114,10 +122,7 @@ export class MonarchMcpServer {
       console.error(`🔧 Executing tool: ${name}`);
 
       try {
-        await this.ensureAuthenticated();
-
-        // Dynamically call the method based on tool name
-        const result = await this.callDynamicMethod(name, args || {});
+        const result = await this.callWithSession(name, args || {});
         console.error(`✅ Tool ${name} executed successfully`);
 
         return {
@@ -453,6 +458,52 @@ export class MonarchMcpServer {
     };
   }
 
+  // The login script can replace the token in .env while this server runs, and
+  // the SDK drops its session after a week. Both are picked up here.
+  private async callWithSession(toolName: string, args: any): Promise<any> {
+    await this.ensureAuthenticated();
+    const tokenSent = this.tokenInUse;
+
+    try {
+      return await this.callDynamicMethod(toolName, args);
+    } catch (error) {
+      if (!isAuthError(error)) throw error;
+      if (!(await this.renewSession(tokenSent, error))) throw this.rejectedSessionError(error);
+    }
+
+    if (!toolAnnotations(toolName).readOnlyHint) {
+      throw new Error(
+        'The Monarch session had expired and is renewed now. This change was not sent again: ' +
+        'check whether it was applied, then call the tool again.'
+      );
+    }
+
+    try {
+      return await this.callDynamicMethod(toolName, args);
+    } catch (error) {
+      throw isAuthError(error) ? this.rejectedSessionError(error) : error;
+    }
+  }
+
+  // False when signing in again would only send the token that was just refused.
+  private async renewSession(tokenSent: string | undefined, error: any): Promise<boolean> {
+    loadEnv(this.envFile);
+    const sessionLost = error.code === 'SESSION_EXPIRED'; // the SDK's own copy, nothing was sent
+    if ((process.env.MONARCH_TOKEN || undefined) === tokenSent && !sessionLost) {
+      return false;
+    }
+    this.isAuthenticated = false;
+    await this.ensureAuthenticated();
+    return true;
+  }
+
+  private rejectedSessionError(error: any): Error {
+    return new Error(
+      `Monarch did not accept the session (${error.message}). Run your Monarch login script so that it ` +
+      `writes a new MONARCH_TOKEN to ${this.envFile}, then call the tool again. No restart is needed.`
+    );
+  }
+
   private async callDynamicMethod(toolName: string, args: any): Promise<any> {
     // A name that is not in the tool list must not reach the client.
     if (!this.discoverAvailableTools().some(tool => tool.name === toolName)) {
@@ -505,7 +556,7 @@ export class MonarchMcpServer {
     console.error(`🧠 Processing smart query: "${query}"`);
 
     // Parse the natural language query
-    const parsedArgs = this.parseNaturalLanguageQuery(query, {});
+    const parsedArgs = this.parseNaturalLanguageQuery(query);
 
     // Default to searching transactions with the parsed parameters
     const transactionArgs: any = {
@@ -622,6 +673,7 @@ export class MonarchMcpServer {
 
       return `💰 Budget Status: ${overBudget} over budget, ${onTrack} on track, ${underBudget} under budget`;
     } catch (error) {
+      if (isAuthError(error)) throw error;
       return `💰 Budget data unavailable`;
     }
   }
@@ -720,10 +772,7 @@ export class MonarchMcpServer {
 
     // Default formatting for other arrays
     return `Found ${data.length} items:\n` +
-           data.slice(0, 10).map((item, i) =>
-             `${i + 1}. ${JSON.stringify(item, null, 2)}`
-           ).join('\n') +
-           (data.length > 10 ? `\n... and ${data.length - 10} more items` : '');
+           data.map((item, i) => `${i + 1}. ${JSON.stringify(item)}`).join('\n');
   }
 
   private formatObjectResult(toolName: string, data: any): string {
@@ -880,12 +929,11 @@ export class MonarchMcpServer {
     if (verbosity === 'detailed') {
       // Full detail format with more information
       const summary = `💳 **Transaction Summary** (${processedTransactions.length} transactions)\n\n`;
-      const displayCount = Math.min(25, processedTransactions.length);
 
-      const formatted = processedTransactions.slice(0, displayCount).map((txn, index) => {
+      const formatted = processedTransactions.map((txn, index) => {
         const amount = txn.amount || 0;
-        const date = txn.date ? new Date(txn.date).toLocaleDateString() : 'Unknown date';
-        const merchant = txn.merchantName || txn.description || 'Unknown merchant';
+        const date = txn.date || 'Unknown date';
+        const merchant = txn.merchant?.name || txn.plaidName || txn.dataProviderDescription || 'Unknown merchant';
         const category = txn.category?.name || 'Uncategorized';
         const ranking = originalArgs?._sortByAmount ? `${index + 1}. ` : '• ';
 
@@ -898,29 +946,27 @@ export class MonarchMcpServer {
       }).join('\n\n');
 
       return summary + formatted +
-             (processedTransactions.length > displayCount ? `\n\n... and ${processedTransactions.length - displayCount} more transactions` : '') +
              `\n\n**Total Transaction Volume: $${totalAmount.toLocaleString()}**`;
     }
 
     // Summary format (current default)
     const summary = `💳 **Transaction Summary** (${processedTransactions.length} transactions)\n\n`;
-    const displayCount = Math.min(20, processedTransactions.length);
 
-    const formatted = processedTransactions.slice(0, displayCount).map((txn, index) => {
+    const formatted = processedTransactions.map((txn, index) => {
       const amount = txn.amount || 0;
-      const date = txn.date ? new Date(txn.date).toLocaleDateString() : 'Unknown date';
-      const merchant = txn.merchantName || txn.description || 'Unknown merchant';
+      const date = txn.date || 'Unknown date';
+      const merchant = txn.merchant?.name || txn.plaidName || txn.dataProviderDescription || 'Unknown merchant';
       const category = txn.category?.name || 'Uncategorized';
       const ranking = originalArgs?._sortByAmount ? `${index + 1}. ` : '• ';
 
       return `${ranking}${date} - **${merchant}**
   Amount: ${amount >= 0 ? '+' : '-'}$${Math.abs(amount).toLocaleString()}
   Category: ${category}
-  Account: ${txn.account?.displayName || 'Unknown'}`;
+  Account: ${txn.account?.displayName || 'Unknown'}
+  ID: ${txn.id || 'N/A'}`;
     }).join('\n\n');
 
     return summary + formatted +
-           (processedTransactions.length > displayCount ? `\n\n... and ${processedTransactions.length - displayCount} more transactions` : '') +
            `\n\n**Total Transaction Volume: $${totalAmount.toLocaleString()}**`;
   }
 
@@ -938,10 +984,9 @@ export class MonarchMcpServer {
 
     // Summary format (current default)
     return `🏷️ **Categories** (${categories.length} total)\n\n` +
-           categories.slice(0, 15).map(cat =>
+           categories.map(cat =>
              `• **${cat.name}** ${cat.group ? `(${cat.group.name})` : ''}`
-           ).join('\n') +
-           (categories.length > 15 ? `\n... and ${categories.length - 15} more categories` : '');
+           ).join('\n');
   }
 
   private formatBudgets(budgets: any[], verbosity: string = 'summary'): string {
@@ -969,7 +1014,7 @@ export class MonarchMcpServer {
 
     // Summary format (current default)
     return `💰 **Budget Summary** (${budgets.length} categories)\n\n` +
-           budgets.slice(0, 10).map(budget => {
+           budgets.map(budget => {
              const spent = budget.actual || budget.spent || 0;
              const budgeted = budget.budgeted || budget.limit || 0;
              const remaining = budgeted - spent;
@@ -979,8 +1024,7 @@ export class MonarchMcpServer {
   Budgeted: $${budgeted.toLocaleString()}
   Spent: $${spent.toLocaleString()} (${percentage}%)
   Remaining: $${remaining.toLocaleString()}`;
-           }).join('\n\n') +
-           (budgets.length > 10 ? `\n\n... and ${budgets.length - 10} more budget categories` : '');
+           }).join('\n\n');
   }
 
   private formatSummary(data: any): string {
@@ -1018,7 +1062,7 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
     return relevant;
   }
 
-  private parseNaturalLanguageQuery(query: string, existingArgs: any): any {
+  private parseNaturalLanguageQuery(query: string): any {
     const enhancedArgs: any = {};
     const lowerQuery = query.toLowerCase();
 
@@ -1031,33 +1075,30 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
       }
     }
 
-    // Extract merchant/search terms (common merchants and patterns)
-    const merchantPatterns = [
-      // Major retailers
-      { pattern: /amazon|amzn/i, search: 'amazon' },
-      { pattern: /walmart|wal-mart/i, search: 'walmart' },
-      { pattern: /target/i, search: 'target' },
-      { pattern: /costco/i, search: 'costco' },
-      { pattern: /starbucks/i, search: 'starbucks' },
-      { pattern: /mcdonalds|mcdonald's/i, search: 'mcdonalds' },
-
-      // Services
-      { pattern: /netflix/i, search: 'netflix' },
-      { pattern: /spotify/i, search: 'spotify' },
-      { pattern: /uber|lyft/i, search: 'uber' },
-      { pattern: /apple|app store/i, search: 'apple' },
-      { pattern: /google|youtube/i, search: 'google' },
-
-      // Categories
-      { pattern: /gas\s+station|gasoline|fuel/i, search: 'gas' },
-      { pattern: /restaurant|dining|food/i, search: 'restaurant' },
-      { pattern: /grocery|groceries/i, search: 'grocery' },
-      { pattern: /subscription|subscriptions/i, search: 'subscription' },
+    // Known merchants first, then spending words. The search is the whole word the
+    // user wrote ("applebees", "lyft"), never a different one it resembles.
+    const knownWords = [
+      /\w*(?:amazon|amzn)\w*/i,
+      /\w*(?:walmart|wal-mart)\w*/i,
+      /\w*target\w*/i,
+      /\w*costco\w*/i,
+      /\w*starbucks\w*/i,
+      /\w*mcdonald'?s\w*/i,
+      /\w*netflix\w*/i,
+      /\w*spotify\w*/i,
+      /\w*(?:uber|lyft)\w*/i,
+      /\w*(?:apple|app store)\w*/i,
+      /\w*(?:google|youtube)\w*/i,
+      /\w*(?:gas\s+station|gasoline|fuel)\w*/i,
+      /\w*(?:restaurant|dining|food)\w*/i,
+      /\w*(?:grocery|groceries)\w*/i,
+      /\w*subscription\w*/i,
     ];
 
-    for (const { pattern, search } of merchantPatterns) {
-      if (pattern.test(lowerQuery)) {
-        enhancedArgs.search = search;
+    for (const word of knownWords) {
+      const match = query.match(word);
+      if (match) {
+        enhancedArgs.search = match[0];
         break;
       }
     }
@@ -1145,12 +1186,6 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
       // Apply smart defaults to prevent massive data returns
       const transactionArgs = { ...args };
 
-      // Parse natural language search queries for better targeting
-      if (transactionArgs.search) {
-        const enhancedArgs = this.parseNaturalLanguageQuery(transactionArgs.search, transactionArgs);
-        Object.assign(transactionArgs, enhancedArgs);
-      }
-
       // Default limit for transactions to prevent context overflow
       if (!transactionArgs.limit) {
         transactionArgs.limit = 25; // Default to 25 transactions
@@ -1222,6 +1257,7 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
 
     try {
       const config = ConfigSchema.parse(process.env);
+      this.tokenInUse = config.MONARCH_TOKEN || undefined;
 
       if (config.MONARCH_TOKEN) {
         // Token-based auth — use pre-existing session token directly

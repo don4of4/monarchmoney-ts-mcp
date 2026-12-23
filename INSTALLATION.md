@@ -58,6 +58,6 @@ Restart Claude Desktop, then ask "What accounts do I have?"
 
 - **Cannot find module 'monarchmoney'**: the SDK folder is missing beside this one, or it was not built. Repeat step 1.
 - **`ERR_REQUIRE_ESM`**: Node.js is older than 20.19.
-- **Unauthorized**: the token in `.env` has expired. Replace it and restart the server.
+- **Unauthorized**: the token in `.env` has expired. Replace it and call the tool again. The server reads the new token without a restart.
 
 See [examples/query-examples.md](examples/query-examples.md) for questions to ask.
