@@ -2,29 +2,22 @@
 
 [![npm version](https://badge.fury.io/js/monarchmoney.svg)](https://badge.fury.io/js/monarchmoney)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![smithery badge](https://smithery.ai/badge/@keithah/monarchmoney-ts-mcp)](https://smithery.ai/server/@keithah/monarchmoney-ts-mcp)
 
-A powerful **Model Context Protocol (MCP) server** that provides AI assistants with seamless access to MonarchMoney personal finance data. This server dynamically discovers and exposes **ALL** available methods from the [MonarchMoney TypeScript SDK](https://github.com/keithah/monarchmoney-ts), enabling comprehensive financial data analysis through natural language queries.
+A powerful **Model Context Protocol (MCP) server** that provides AI assistants with seamless access to MonarchMoney personal finance data. This server dynamically discovers and exposes the account, transaction, budget and other data methods of the [MonarchMoney TypeScript SDK](https://github.com/keithah/monarchmoney-ts), enabling comprehensive financial data analysis through natural language queries.
 
 ## 🌟 **Key Features**
 
 ### 🔄 **Dynamic Method Discovery**
-- **Automatically discovers ALL functions** from the MonarchMoney TypeScript SDK
+- **Discovers the data methods** of the MonarchMoney TypeScript SDK
 - **70+ tools available** across accounts, transactions, budgets, categories, cashflow, recurring, institutions, and insights
-- **No hardcoded limitations** - if it's in the SDK, it's available as a tool
-- **Future-proof** - automatically includes new methods as the SDK evolves
+- **Session, cache and raw GraphQL methods are not tools**, and neither is deleting every transaction rule at once
+- **Tools carry MCP hints** (`readOnlyHint`, `destructiveHint`) so a client can ask before a change
 
 ### 🚀 **Context-Optimized Performance**
 - **99% size reduction** with pre-aggregated summary tools
 - **Intelligent verbosity levels** (brief/summary/detailed)
 - **Smart natural language parsing** for efficient GraphQL queries
 - **Zero context overflow** - maintain long conversations
-
-### 🎯 **One-Click Installation**
-- **MCPB Bundle Format** (`.mcpb` files) for instant deployment
-- **Automated installation** with dependency management
-- **GitHub Releases** with ready-to-download bundles
-- **Zero configuration** for standard setups
 
 ### 🔐 **Enterprise-Grade Security**
 - **Local credential storage** with environment variables
@@ -40,37 +33,18 @@ A powerful **Model Context Protocol (MCP) server** that provides AI assistants w
 
 ## 📦 **Quick Install**
 
-### Installing via Smithery
-
-To install monarchmoney-ts-mcp automatically via [Smithery](https://smithery.ai/server/@keithah/monarchmoney-ts-mcp):
+The server runs from source and needs Node.js 20.19 or later. It uses the SDK from a folder beside it:
 
 ```bash
-npx -y @smithery/cli install @keithah/monarchmoney-ts-mcp
-```
-
-### Option 1: One-Click MCPB Bundle (Recommended)
-
-1. **Download** the latest `.mcpb` file from [Releases](https://github.com/keithah/monarchmoney-ts-mcp/releases)
-2. **Extract and install**:
-   ```bash
-   unzip monarchmoney-mcp-v1.0.0.mcpb -d monarchmoney-mcp
-   cd monarchmoney-mcp
-   node install.js
-   ```
-3. **Configure credentials**:
-   ```bash
-   cp .env.example .env
-   # Edit .env with your MonarchMoney credentials
-   ```
-
-### Option 2: Manual Installation
-
-```bash
-git clone https://github.com/keithah/monarchmoney-ts-mcp.git
+git clone https://github.com/don4of4/monarchmoney-ts.git
+(cd monarchmoney-ts && npm ci && npm run build)
+git clone https://github.com/don4of4/monarchmoney-ts-mcp.git
 cd monarchmoney-ts-mcp
-npm install
+npm ci
 npm run build
 ```
+
+See [INSTALLATION.md](INSTALLATION.md) for credentials and troubleshooting.
 
 ## ⚙️ **Claude Desktop Configuration**
 
@@ -98,7 +72,7 @@ Add to your Claude Desktop config file:
 
 ## 🛠️ **Available Tools** (70+ Operations)
 
-The MCP server **dynamically exposes ALL methods** from the MonarchMoney SDK with intelligent context optimization:
+The MCP server dynamically exposes the data methods of the MonarchMoney SDK with intelligent context optimization:
 
 ### 🎯 **Context-Optimized Summary Tools** (Ultra-compact responses)
 - `insights_getQuickStats` - One-line financial overview ("💰 $52,345 • ⬇️ -$3,200 • 📊 14 accounts")
@@ -290,7 +264,7 @@ Once configured with Claude Desktop, you can ask:
 ```bash
 npm run build        # Compile TypeScript
 npm test            # Run tests
-npm run bundle      # Create MCPB bundle
+npm run lint        # Lint sources and tests
 npm start           # Start MCP server
 ```
 
@@ -299,13 +273,12 @@ npm start           # Start MCP server
 monarchmoney-ts-mcp/
 ├── src/
 │   └── index.ts              # Main MCP server with dynamic discovery
-├── scripts/
-│   └── create-mcpb.js        # MCPB bundle creation
+├── tests/
+│   └── server-tools.test.ts  # Runs the server class against a fake API
 ├── .github/workflows/
-│   └── release.yml           # Automated releases
+│   └── ci.yml                # Type check, lint, tests, build, audit
 ├── examples/
 │   └── query-examples.md     # Query examples
-├── bundle.json               # MCP bundle metadata
 ├── INSTALLATION.md           # Detailed setup guide
 └── README.md                 # This file
 ```
@@ -313,7 +286,7 @@ monarchmoney-ts-mcp/
 ## 🏗️ **Architecture**
 
 ### Dynamic Method Discovery
-The MCP server uses **runtime reflection** to discover all available methods:
+The MCP server uses **runtime reflection** to discover the methods of each API module:
 
 ```typescript
 // Automatically discovers all API modules and methods
@@ -402,17 +375,6 @@ Total Net Worth: $19,679.46"
 ```
 ```
 
-## 🚀 **Release Process**
-
-Releases are **fully automated** via GitHub Actions:
-
-1. **Create a tag**: `git tag v1.0.0 && git push --tags`
-2. **GitHub Action triggers** and:
-   - Runs tests and builds the project
-   - Creates MCPB bundle automatically
-   - Publishes GitHub release with downloadable `.mcpb` file
-   - Includes comprehensive release notes
-
 ## 🔒 **Security & Privacy**
 
 - **Local-only processing** - no data sent to external services
@@ -446,11 +408,9 @@ This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) 
 - **Smart Query Parsing** - Natural language to GraphQL optimization
 - **3 Verbosity Levels** - Brief/Summary/Detailed responses
 - **Zero Context Overflow** - Maintain long conversations
-- **Zero Hardcoded Methods** - Future-proof dynamic discovery
-- **One-Click Installation** - MCPB bundle system
+- **Dynamic discovery** - New SDK data methods appear as tools
 - **Enterprise Security** - AES-256 encryption, MFA support
 - **Production Ready** - Comprehensive error handling, logging
-- **Fully Automated** - CI/CD pipeline with automated releases
 
 ---
 

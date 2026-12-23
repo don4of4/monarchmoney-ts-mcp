@@ -10,40 +10,66 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { config } from 'dotenv';
 import { z } from 'zod';
+import { realpathSync } from 'fs';
+import { fileURLToPath } from 'url';
 
-config();
+// Load the .env that sits next to this package, not whatever the launcher's
+// cwd happens to be, and let it win over values the MCP client passes in.
+// The login refresh script rewrites MONARCH_TOKEN in that file only, so a
+// token copied into a client config goes stale and must not shadow it.
+config({ path: fileURLToPath(new URL('../.env', import.meta.url)), override: true });
 
 // Globally redirect ALL console output to stderr to prevent JSON-RPC protocol issues
 // This must be done before importing MonarchClient
-const originalConsole = {
-  log: console.log,
-  info: console.info,
-  warn: console.warn,
-  debug: console.debug
-};
-
 console.log = (...args: any[]) => console.error(...args);
 console.info = (...args: any[]) => console.error(...args);
 console.warn = (...args: any[]) => console.error(...args);
 console.debug = (...args: any[]) => console.error(...args);
 
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
 const { MonarchClient } = require('monarchmoney');
 
 // Keep console redirected for the entire lifecycle to prevent any stdout pollution
 // Don't restore console methods
 
 const ConfigSchema = z.object({
-  MONARCH_EMAIL: z.string().email(),
-  MONARCH_PASSWORD: z.string().min(1),
+  MONARCH_EMAIL: z.string().email().optional(),
+  MONARCH_PASSWORD: z.string().min(1).optional(),
   MONARCH_MFA_SECRET: z.string().optional(),
-});
+  MONARCH_TOKEN: z.string().optional(),
+}).refine(
+  data => data.MONARCH_TOKEN || (data.MONARCH_EMAIL && data.MONARCH_PASSWORD),
+  { message: 'Either MONARCH_TOKEN or both MONARCH_EMAIL and MONARCH_PASSWORD are required' }
+);
 
-class MonarchMcpServer {
-  private server: Server;
+// The SDK client also carries session, cache and raw GraphQL methods. Those are
+// not tools: some return or replace the session token. Only these are offered.
+const CLIENT_TOOLS = ['get_me', 'get_accounts'];
+
+// SDK methods that are never offered as a tool. Deleting every rule takes no
+// arguments, so a single mistaken call could not be stopped or undone.
+const EXCLUDED_TOOLS = ['transactions_deleteAllTransactionRules'];
+
+// Hints a client can use to decide when to ask before running a tool. Anything
+// that is not plainly a read or a plain addition counts as destructive.
+function toolAnnotations(toolName: string) {
+  const method = CLIENT_TOOLS.includes(toolName) ? toolName : toolName.slice(toolName.indexOf('_') + 1);
+  if (/^(get|is[A-Z]|smartQuery$)/.test(method)) {
+    return { readOnlyHint: true };
+  }
+  const onlyAdds =
+    /^(create|add|requestRefresh$)/.test(method) &&
+    method !== 'createTransactionRule'; // can rewrite existing transactions
+  return { readOnlyHint: false, destructiveHint: !onlyAdds };
+}
+
+export class MonarchMcpServer {
+  readonly server: Server;
   private monarchClient: any;
   private isAuthenticated = false;
 
-  constructor() {
+  constructor(monarchClient?: any) {
     this.server = new Server(
       {
         name: 'monarchmoney-mcp',
@@ -56,8 +82,8 @@ class MonarchMcpServer {
       }
     );
 
-    this.monarchClient = new MonarchClient({
-      baseURL: 'https://api.monarchmoney.com',
+    this.monarchClient = monarchClient ?? new MonarchClient({
+      baseURL: 'https://api.monarch.com',
       timeout: 30000,
     });
 
@@ -150,16 +176,7 @@ class MonarchMcpServer {
     });
 
     // Add direct client methods (like get_me)
-    const directMethods = Object.getOwnPropertyNames(Object.getPrototypeOf(this.monarchClient))
-      .filter(name => 
-        name !== 'constructor' && 
-        typeof this.monarchClient[name] === 'function' &&
-        !name.startsWith('_') &&
-        name !== 'login' && // Skip auth methods
-        name !== 'interactiveLogin'
-      );
-
-    directMethods.forEach(methodName => {
+    CLIENT_TOOLS.forEach(methodName => {
       tools.push({
         name: methodName,
         description: `${this.generateMethodDescription('client', methodName)}`,
@@ -234,7 +251,9 @@ class MonarchMcpServer {
 
     summaryTools.forEach(tool => tools.push(tool));
 
-    return tools;
+    return tools
+      .filter(tool => !EXCLUDED_TOOLS.includes(tool.name))
+      .map(tool => ({ ...tool, annotations: toolAnnotations(tool.name) }));
   }
 
   private generateMethodDescription(moduleName: string, methodName: string): string {
@@ -255,10 +274,11 @@ class MonarchMcpServer {
       'transactions_updateTransaction': 'Update transaction details',
       'transactions_deleteTransaction': 'Delete a transaction',
       'transactions_getTransactionsSummary': 'Get transactions summary',
-      'transactions_getTransactionRules': 'Get transaction rules',
-      'transactions_createTransactionRule': 'Create transaction rule',
-      'transactions_updateTransactionRule': 'Update transaction rule',
-      'transactions_deleteTransactionRule': 'Delete transaction rule',
+      'transactions_getTransactionRules': 'Get all transaction rules with criteria and actions',
+      'transactions_createTransactionRule': 'Create a new transaction rule with match criteria and actions',
+      'transactions_updateTransactionRule': 'Update an existing transaction rule by ID',
+      'transactions_deleteTransactionRule': 'Delete a transaction rule by ID',
+      'transactions_updateTransactionRuleOrder': 'Change the priority order of a transaction rule',
       
       // Budgets
       'budgets_getBudgets': 'Get budget information',
@@ -301,6 +321,67 @@ class MonarchMcpServer {
   }
 
   private generateInputSchema(moduleName: string, methodName: string): any {
+    // Transaction rule CRUD schemas
+    if (methodName === 'createTransactionRule') {
+      return {
+        type: 'object',
+        properties: {
+          merchantCriteria: { type: 'array', items: { type: 'object', properties: { operator: { type: 'string', enum: ['eq', 'contains'] }, value: { type: 'string' } }, required: ['operator', 'value'] }, description: 'Match merchant name criteria' },
+          amountCriteria: { type: 'object', properties: { isExpense: { type: 'boolean' }, operator: { type: 'string', enum: ['gt', 'lt', 'eq', 'between'] }, value: { type: 'number' }, valueRange: { type: 'object', properties: { lower: { type: 'number' }, upper: { type: 'number' } } } }, description: 'Match amount criteria' },
+          categoryIds: { type: 'array', items: { type: 'string' }, description: 'Match category IDs' },
+          accountIds: { type: 'array', items: { type: 'string' }, description: 'Match account IDs' },
+          setCategoryAction: { type: 'string', description: 'Category ID to set on matching transactions' },
+          setMerchantAction: { type: 'string', description: 'Merchant name to set on matching transactions' },
+          addTagsAction: { type: 'array', items: { type: 'string' }, description: 'Tag IDs to add to matching transactions' },
+          sendNotificationAction: { type: 'boolean', description: 'Send notification when rule applies' },
+          setHideFromReportsAction: { type: 'boolean', description: 'Hide matching transactions from reports' },
+          reviewStatusAction: { type: 'string', enum: ['reviewed', 'needs_review'], description: 'Set review status on matching transactions' },
+          applyToExistingTransactions: { type: 'boolean', description: 'Apply rule to existing transactions' },
+        },
+      };
+    }
+    if (methodName === 'updateTransactionRule') {
+      return {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'ID of the rule to update' },
+          merchantCriteria: { type: 'array', items: { type: 'object', properties: { operator: { type: 'string', enum: ['eq', 'contains'] }, value: { type: 'string' } }, required: ['operator', 'value'] }, description: 'Match merchant name criteria' },
+          amountCriteria: { type: 'object', properties: { isExpense: { type: 'boolean' }, operator: { type: 'string', enum: ['gt', 'lt', 'eq', 'between'] }, value: { type: 'number' } }, description: 'Match amount criteria' },
+          categoryIds: { type: 'array', items: { type: 'string' }, description: 'Match category IDs' },
+          accountIds: { type: 'array', items: { type: 'string' }, description: 'Match account IDs' },
+          setCategoryAction: { type: 'string', description: 'Category ID to set' },
+          setMerchantAction: { type: 'string', description: 'Merchant name to set' },
+          addTagsAction: { type: 'array', items: { type: 'string' }, description: 'Tag IDs to add' },
+          sendNotificationAction: { type: 'boolean', description: 'Send notification when rule applies' },
+          setHideFromReportsAction: { type: 'boolean', description: 'Hide from reports' },
+          reviewStatusAction: { type: 'string', enum: ['reviewed', 'needs_review'], description: 'Set review status' },
+        },
+        required: ['id'],
+      };
+    }
+    if (methodName === 'deleteTransactionRule') {
+      return {
+        type: 'object',
+        properties: {
+          ruleId: { type: 'string', description: 'ID of the rule to delete' },
+        },
+        required: ['ruleId'],
+      };
+    }
+    if (methodName === 'updateTransactionRuleOrder') {
+      return {
+        type: 'object',
+        properties: {
+          ruleId: { type: 'string', description: 'ID of the rule to reorder' },
+          order: { type: 'number', description: 'New position (0-based index)' },
+        },
+        required: ['ruleId', 'order'],
+      };
+    }
+    if (methodName === 'getTransactionRules') {
+      return { type: 'object', properties: {} };
+    }
+
     // Common schema patterns based on method names
     if (methodName.includes('getById') || methodName.includes('ById')) {
       return {
@@ -373,6 +454,11 @@ class MonarchMcpServer {
   }
 
   private async callDynamicMethod(toolName: string, args: any): Promise<any> {
+    // A name that is not in the tool list must not reach the client.
+    if (!this.discoverAvailableTools().some(tool => tool.name === toolName)) {
+      throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${toolName}`);
+    }
+
     // Handle special smart query tool
     if (toolName === 'transactions_smartQuery') {
       return await this.handleSmartTransactionQuery(args.query);
@@ -568,6 +654,18 @@ class MonarchMcpServer {
       return String(result);
     }
 
+    // Handle paginated transaction results {transactions, totalCount, hasMore, ...}
+    // (getTransactions / getHiddenTransactions return an object, not an array)
+    if (result && Array.isArray(result.transactions) &&
+        (result.totalCount !== undefined || result.hasMore !== undefined)) {
+      const formatted = this.formatTransactions(result.transactions, originalArgs);
+      const shown = result.transactions.length;
+      const totalNote = result.totalCount !== undefined
+        ? `\n\n_Showing ${shown} of ${result.totalCount} total (offset ${result.offset ?? 0})._`
+        : '';
+      return formatted + totalNote;
+    }
+
     // Handle arrays (like accounts, transactions)
     if (Array.isArray(result)) {
       return this.formatArrayResult(toolName, result, originalArgs);
@@ -579,6 +677,12 @@ class MonarchMcpServer {
     }
 
     // Handle primitives
+    if (typeof result === 'boolean') {
+      if (toolName.includes('delete') || toolName.includes('Delete')) {
+        return result ? 'Successfully deleted.' : 'Delete operation completed.';
+      }
+      return result ? 'Operation succeeded.' : 'Operation returned false.';
+    }
     return String(result);
   }
 
@@ -591,7 +695,9 @@ class MonarchMcpServer {
     const verbosity = originalArgs?.verbosity || 'summary';
 
     // Format based on data type
-    if (toolName.includes('accounts')) {
+    if (toolName.includes('TransactionRule') || toolName.includes('transactionRule')) {
+      return this.formatTransactionRules(data);
+    } else if (toolName.includes('accounts')) {
       return this.formatAccounts(data, verbosity);
     } else if (toolName.includes('transactions') || toolName === 'transactions_smartQuery') {
       // For smart queries, use the stored smart query args
@@ -621,6 +727,11 @@ class MonarchMcpServer {
   }
 
   private formatObjectResult(toolName: string, data: any): string {
+    // Handle transaction rule objects (single rule from create/update)
+    if (toolName.includes('TransactionRule') || toolName.includes('transactionRule')) {
+      return this.formatTransactionRules([data]);
+    }
+
     // Handle specific object types
     if (data.totalIncome !== undefined || data.totalExpenses !== undefined) {
       return this.formatSummary(data);
@@ -635,6 +746,69 @@ class MonarchMcpServer {
     return Object.entries(relevantFields)
       .map(([key, value]) => `${key}: ${value}`)
       .join('\n');
+  }
+
+  private formatTransactionRules(rules: any[]): string {
+    const header = `📋 **Transaction Rules** (${rules.length} rules)\n\n`;
+    const formatted = rules.map((rule, i) => {
+      const parts: string[] = [];
+      parts.push(`**Rule ${i + 1}** (ID: ${rule.id}, order: ${rule.order ?? '?'})`);
+
+      // Criteria
+      const criteria: string[] = [];
+      const critStr = (arr: any[]) => arr.map((c: any) => `${c.operator} "${c.value}"`).join(' OR ');
+      if (rule.merchantCriteria?.length) {
+        criteria.push(`Merchant ${critStr(rule.merchantCriteria)}`);
+      }
+      if (rule.merchantNameCriteria?.length) {
+        criteria.push(`Merchant name ${critStr(rule.merchantNameCriteria)}`);
+      }
+      if (rule.originalStatementCriteria?.length) {
+        criteria.push(`Statement ${critStr(rule.originalStatementCriteria)}`);
+      }
+      if (rule.amountCriteria) {
+        const ac = rule.amountCriteria;
+        const type = ac.isExpense ? 'expense' : 'income';
+        if (ac.operator === 'between' && ac.valueRange) {
+          criteria.push(`Amount (${type}): $${ac.valueRange.lower}-$${ac.valueRange.upper}`);
+        } else {
+          criteria.push(`Amount (${type}): ${ac.operator} $${ac.value}`);
+        }
+      }
+      if (rule.categories?.length) {
+        criteria.push(`Categories: ${rule.categories.map((c: any) => c.name).join(', ')}`);
+      } else if (rule.categoryIds?.length) {
+        criteria.push(`CategoryIds: ${rule.categoryIds.join(', ')}`);
+      }
+      if (rule.accounts?.length) {
+        criteria.push(`Accounts: ${rule.accounts.map((a: any) => a.displayName).join(', ')}`);
+      } else if (rule.accountIds?.length) {
+        criteria.push(`AccountIds: ${rule.accountIds.join(', ')}`);
+      }
+      if (rule.criteriaOwnerIsJoint) criteria.push('Owner: joint');
+      if (criteria.length) {
+        parts.push(`  Match: ${criteria.join(' AND ')}`);
+      }
+
+      // Actions
+      const actions: string[] = [];
+      if (rule.setCategoryAction) actions.push(`Set category → ${rule.setCategoryAction.name}`);
+      if (rule.setMerchantAction) actions.push(`Set merchant → ${rule.setMerchantAction.name}`);
+      if (rule.addTagsAction?.length) actions.push(`Add tags → ${rule.addTagsAction.map((t: any) => t.name).join(', ')}`);
+      if (rule.reviewStatusAction) actions.push(`Review status → ${rule.reviewStatusAction}`);
+      if (rule.sendNotificationAction) actions.push('Send notification');
+      if (rule.setHideFromReportsAction) actions.push('Hide from reports');
+      if (rule.linkGoalAction) actions.push(`Link goal → ${rule.linkGoalAction.name}`);
+      if (rule.needsReviewByUserAction) actions.push(`Needs review by → ${rule.needsReviewByUserAction.displayName}`);
+      if (rule.splitTransactionsAction?.splitsInfo?.length) actions.push(`Split → ${rule.splitTransactionsAction.splitsInfo.length} parts`);
+      if (actions.length) {
+        parts.push(`  Actions: ${actions.join(', ')}`);
+      }
+
+      return parts.join('\n');
+    }).join('\n\n');
+
+    return header + formatted;
   }
 
   private formatAccounts(accounts: any[], verbosity: string = 'summary'): string {
@@ -681,7 +855,7 @@ class MonarchMcpServer {
   }
 
   private formatTransactions(transactions: any[], originalArgs?: any): string {
-    let processedTransactions = [...transactions];
+    const processedTransactions = [...transactions];
     const verbosity = originalArgs?.verbosity || 'summary';
 
     // Apply post-processing sorting if requested
@@ -939,6 +1113,7 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
       'accounts_getTypeOptions',
       'transactions_getTransactionsSummary',
       'transactions_getTransactionsSummaryCard',
+      'transactions_getTransactionRules',
       'budgets_getBudgets',
       'categories_getCategories',
       'cashflow_getCashflowSummary',
@@ -999,6 +1174,20 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
       return [transactionArgs];
     }
 
+    // Transaction rule CRUD methods
+    if (toolName === 'transactions_createTransactionRule') {
+      return [args];
+    }
+    if (toolName === 'transactions_updateTransactionRule') {
+      return [args];
+    }
+    if (toolName === 'transactions_deleteTransactionRule') {
+      return [args.ruleId];
+    }
+    if (toolName === 'transactions_updateTransactionRuleOrder') {
+      return [args.ruleId, args.order];
+    }
+
     // Create/update methods that expect data object
     if (toolName.includes('create') || toolName.includes('update')) {
       return [args.data];
@@ -1023,27 +1212,34 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
     }
 
     try {
-      const config = ConfigSchema.parse(process.env);
+      ConfigSchema.parse(process.env);
     } catch (configError) {
       throw new McpError(
         ErrorCode.InvalidRequest,
-        `❌ Configuration Error: Please configure your MonarchMoney credentials in Claude Desktop extension settings. Missing or invalid: ${configError instanceof Error ? configError.message : String(configError)}`
+        `Configuration Error: Please set MONARCH_TOKEN or both MONARCH_EMAIL and MONARCH_PASSWORD. ${configError instanceof Error ? configError.message : String(configError)}`
       );
     }
 
     try {
       const config = ConfigSchema.parse(process.env);
 
-      console.error(`🔐 Attempting authentication for: ${config.MONARCH_EMAIL}`);
-
-      await this.monarchClient.login({
-        email: config.MONARCH_EMAIL,
-        password: config.MONARCH_PASSWORD,
-        mfaSecretKey: config.MONARCH_MFA_SECRET,
-      });
-
-      this.isAuthenticated = true;
-      console.error(`✅ Successfully authenticated: ${config.MONARCH_EMAIL}`);
+      if (config.MONARCH_TOKEN) {
+        // Token-based auth — use pre-existing session token directly
+        console.error('Using token-based authentication');
+        this.monarchClient.setToken(config.MONARCH_TOKEN);
+        this.isAuthenticated = true;
+        console.error('Token authentication configured');
+      } else {
+        // Email/password login
+        console.error(`Attempting login for: ${config.MONARCH_EMAIL}`);
+        await this.monarchClient.login({
+          email: config.MONARCH_EMAIL,
+          password: config.MONARCH_PASSWORD,
+          mfaSecretKey: config.MONARCH_MFA_SECRET,
+        });
+        this.isAuthenticated = true;
+        console.error(`Login successful: ${config.MONARCH_EMAIL}`);
+      }
     } catch (error: any) {
       // Enhanced error messages based on MonarchMoney API responses
       let userFriendlyMessage = '';
@@ -1087,8 +1283,10 @@ Updated: ${account.displayLastUpdatedAt ? new Date(account.displayLastUpdatedAt)
   }
 }
 
-const server = new MonarchMcpServer();
-server.run().catch((error) => {
-  console.error('Fatal error in main():', error);
-  process.exit(1);
-});
+// Start only when run as a program, so tests can import the class.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  new MonarchMcpServer().run().catch((error) => {
+    console.error('Fatal error in main():', error);
+    process.exit(1);
+  });
+}
