@@ -40,6 +40,7 @@ const everyReply = {
   GetAccounts: { accounts: [{ id: 'a1', displayName: 'Checking', currentBalance: 5 }] },
   Common_AccountDetails_getAccount: { account: { id: 'a1', displayName: 'Checking', currentBalance: 5 } },
   AccountHistory: { account: { id: 'a1', displayName: 'Checking' }, snapshots: [] },
+  Web_GetPortfolio: { portfolio: { aggregateHoldings: { edges: [] } } },
   Common_GetAggregateSnapshots: { aggregateSnapshots: [{ date: '2026-12-22', balance: 7, assetsBalance: 10, liabilitiesBalance: -3 }] },
   Web_GetTransactionsList: { allTransactions: { totalCount: 0, results: [] } },
   GetTransactionDrawer: { getTransaction: { id: 't1', amount: -1, date: '2026-12-10' } },
@@ -301,6 +302,18 @@ describe('results printed', () => {
   test('an unknown transaction is an error', async () => {
     replies.GetTransactionDrawer = { getTransaction: null };
     await expect(callText('transactions_getTransactionDetails', { transactionId: 't1' })).rejects.toThrow('Transaction not found: t1');
+  });
+
+  test('holdings are listed by value, for one account if asked', async () => {
+    const holding = (name: string, ticker: string | null, value: number, id: string) =>
+      ({ id: name, name, ticker, quantity: 2, value, account: { id, displayName: `Account ${id}` } });
+    replies.Web_GetPortfolio = { portfolio: { aggregateHoldings: { edges: [
+      { node: { holdings: [holding('Small', 'SML', 10, '111111'), holding('Big', null, 5000, '222222')] } },
+    ] } } };
+    const all = await callText('accounts_getHoldings');
+    expect(all).toContain('Small (SML): 2 worth $10.00, Account 111111');
+    expect(all.indexOf('Big: 2 worth $5,000.00')).toBeLessThan(all.indexOf('Small'));
+    expect(await callText('accounts_getHoldings', { accountId: '111111' })).not.toContain('Big');
   });
 
   test('account history holds the days asked for', async () => {
