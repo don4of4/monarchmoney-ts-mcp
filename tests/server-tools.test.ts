@@ -483,6 +483,48 @@ describe('searches sent', () => {
   });
 });
 
+describe('smartQuery', () => {
+  beforeEach(() => {
+    replies.Web_GetTransactionsList = everyReply.Web_GetTransactionsList;
+  });
+  const send = async (query: string) => {
+    await callText('transactions_smartQuery', { query });
+    return variables[0];
+  };
+  afterEach(() => jest.useRealTimers());
+
+  // The largest of the newest 25 is not the largest of the month.
+  test.each([
+    ['largest transactions this month', 'amount', 25],
+    ['5 biggest purchases', 'amount', 5],
+    ['top 5 restaurant expenses', 'amount', 5],
+    ['smallest charges', 'inverse_amount', 25],
+    ['last 3 Amazon charges', 'date', 3],
+  ])('"%s" asks Monarch to order by %s', async (query, orderBy, limit) => {
+    expect(await send(query)).toMatchObject({ orderBy, limit });
+  });
+
+  test.each([
+    ['this month', '2026-03-01', '2026-03-31'],
+    ['last month', '2026-02-01', '2026-02-28'],
+    ['this week', '2026-03-29', '2026-03-31'],
+  ])('"%s" uses local days, also late in the evening', async (period, startDate, endDate) => {
+    jest.useFakeTimers({ now: new Date(2026, 2, 31, 23, 30), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'queueMicrotask'] });
+    expect((await send(`charges ${period}`)).filters).toMatchObject({ startDate, endDate });
+  });
+
+  test.each([
+    ['under $1,250.50', { absAmountLte: 1250.5 }],
+    ['more than 40', { absAmountGte: 40 }],
+  ])('reads the amount in "%s"', async (query, filters) => {
+    expect((await send(query)).filters).toMatchObject(filters);
+  });
+
+  test('ignores a count above the page size', async () => {
+    expect((await send('last 500 charges')).limit).toBe(25);
+  });
+});
+
 describe('an expired session', () => {
   const token = () => internals.setToken.mock.lastCall?.[0];
   const saveToken = (value: string) => writeFileSync(join(envDir, '.env'), `MONARCH_TOKEN=${value}\n`);

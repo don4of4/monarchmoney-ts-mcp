@@ -1,7 +1,7 @@
 /**
  * Queries the SDK does not have in a form Monarch accepts. The SDK's own
  * versions get HTTP 400 (transaction details, cash flow by category, the
- * account, category and amount filters) or return only today's balance
+ * account, category and amount filters) or leave out the account's name
  * (account history). These follow what the Monarch web app sends.
  */
 
