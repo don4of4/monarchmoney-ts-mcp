@@ -215,14 +215,14 @@ export class MonarchMcpServer {
         console.error('Token authentication configured');
       } else {
         // Email/password login
-        console.error(`Attempting login for: ${config.MONARCH_EMAIL}`);
+        console.error('Logging in with email and password');
         await this.monarchClient.login({
           email: config.MONARCH_EMAIL,
           password: config.MONARCH_PASSWORD,
           mfaSecretKey: config.MONARCH_MFA_SECRET,
         });
         this.isAuthenticated = true;
-        console.error(`Login successful: ${config.MONARCH_EMAIL}`);
+        console.error('Login successful');
       }
     } catch (error: any) {
       // Enhanced error messages based on MonarchMoney API responses
