@@ -8,7 +8,7 @@ A powerful **Model Context Protocol (MCP) server** that provides AI assistants w
 ## 🌟 **Key Features**
 
 ### 🧰 **A fixed list of tools**
-- **27 reads and 4 changes**, each with its own arguments and output (`src/tools.ts`)
+- **28 reads and 4 changes**, each with its own arguments and output (`src/tools.ts`)
 - **The only changes are to transaction rules**: create, update, delete one, reorder
 - **Tools carry MCP hints** (`readOnlyHint`, `destructiveHint`) so a client can ask before a change
 
@@ -82,6 +82,7 @@ Add to your Claude Desktop config file:
 - `accounts_getAll` - Get all MonarchMoney accounts with their balances. Use verbosity "detailed" for account IDs
 - `accounts_getById` - Get one account by ID
 - `accounts_getHistory` - Get the daily balance of one account
+- `accounts_getHoldings` - Get the securities held in investment accounts, largest value first
 - `accounts_getNetWorthHistory` - Get net worth, assets and liabilities by day
 
 ### Transactions

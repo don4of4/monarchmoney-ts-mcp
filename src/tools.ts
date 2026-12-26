@@ -164,6 +164,13 @@ export function buildTools(client: any): Record<string, Tool> {
       format: ({ account, days }) =>
         formatList(`${account.displayName} by day`, days, day => `${day.date}: ${money(day.signedBalance)}`),
     },
+    accounts_getHoldings: {
+      description: 'Get the securities held in investment accounts, largest value first',
+      properties: { accountId: text('Account ID (all accounts by default)') },
+      run: args => client.accounts.getHoldings(args.accountId),
+      format: holdings => formatList('Holdings', [...holdings].sort((a, b) => b.value - a.value), h =>
+        `${h.name}${h.ticker ? ` (${h.ticker})` : ''}: ${h.quantity} worth ${money(h.value)}, ${h.account.displayName}`),
+    },
     accounts_getNetWorthHistory: {
       description: 'Get net worth, assets and liabilities by day',
       properties: dateRange('the last 30 days by default'),
