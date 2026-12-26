@@ -33,6 +33,9 @@ export interface Tool {
   format: (result: any, args: Args) => string;
 }
 
+/** Both ignore the sign: a large refund and a large purchase rank alike. */
+const ORDER_BY: Record<string, string> = { desc: 'amount', asc: 'inverse_amount' };
+
 const text = (description: string) => ({ type: 'string', description });
 const ids = (description: string) => ({ type: 'array', items: { type: 'string' }, description });
 const MONTH = text('Month in YYYY-MM format (defaults to the current month)');
@@ -84,7 +87,7 @@ export function buildTools(client: any): Record<string, Tool> {
     if (absAmountRange?.[1] != null) filters.absAmountLte = absAmountRange[1];
 
     const { allTransactions } = await client.graphql.query(TRANSACTIONS_LIST, {
-      limit: Math.min(limit, 100), offset, filters, orderBy: 'date',
+      limit: Math.min(limit, 100), offset, filters, orderBy: ORDER_BY[options._sortByAmount] ?? 'date',
     });
     return { transactions: allTransactions.results, totalCount: allTransactions.totalCount, offset };
   }

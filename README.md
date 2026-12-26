@@ -138,9 +138,9 @@ Control response detail level to optimize context usage:
 ### Natural Language Transaction Queries
 Intelligent parsing converts natural language to optimized GraphQL:
 
-- "**last 3 Amazon charges**" → `{ limit: 3, merchantContains: "amazon" }`
-- "**spending over $100 this month**" → `{ minAmount: 100, startDate: "2024-01-01" }`
-- "**top 5 restaurant expenses**" → `{ limit: 5, categoryContains: "restaurant", orderBy: "amount" }`
+- "**last 3 Amazon charges**" → 3 newest matches for "Amazon"
+- "**spending over $100 this month**" → amounts from $100, from the first of the month to today
+- "**top 5 restaurant expenses**" → the 5 largest matches for "restaurant"
 
 ### Performance Metrics
 - **85% reduction** in standard responses through smart formatting
@@ -173,13 +173,12 @@ Once configured with Claude Desktop, you can ask:
 - "Find all transactions over $500 from last month"
 - "Show me my restaurant spending trends over the past 6 months"
 - "What are my largest recurring expenses?"
-- "Categorize my uncategorized transactions"
+- "Which transactions are uncategorized?"
 
 **Budget Management**:
 - "How am I performing against my monthly budget?"
 - "Which categories am I consistently overspending in?"
 - "Show me budget vs actual for each category this quarter"
-- "Set up a budget alert for dining expenses"
 
 **Financial Planning**:
 - "What's my average monthly cashflow?"
@@ -229,19 +228,10 @@ Converts human language to efficient API calls:
 
 ```typescript
 // "last 3 Amazon charges" becomes:
-{
-  limit: 3,
-  merchantContains: "amazon",
-  orderBy: "date",
-  orderDirection: "desc"
-}
+{ limit: 3, filters: { search: "Amazon" }, orderBy: "date" }
 
-// "spending over $100 this month" becomes:
-{
-  minAmount: 100,
-  startDate: "2024-01-01",
-  endDate: "2024-01-31"
-}
+// "largest transactions over $100 this month" becomes, on January 20:
+{ limit: 25, filters: { absAmountGte: 100, startDate: "2027-01-01", endDate: "2027-01-20" }, orderBy: "amount" }
 ```
 
 ### Context Optimization Features

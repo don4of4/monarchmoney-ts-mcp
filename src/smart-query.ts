@@ -1,3 +1,5 @@
+import { daysAgo, monthRange } from './dates.js';
+
 export function parseNaturalLanguageQuery(query: string): any {
   const enhancedArgs: any = {};
   const lowerQuery = query.toLowerCase();
@@ -41,21 +43,14 @@ export function parseNaturalLanguageQuery(query: string): any {
 
   // Extract time periods
   if (lowerQuery.includes('this month')) {
-    const now = new Date();
-    enhancedArgs.startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-    enhancedArgs.endDate = now.toISOString().split('T')[0];
+    enhancedArgs.startDate = monthRange().startDate;
+    enhancedArgs.endDate = daysAgo();
   } else if (lowerQuery.includes('last month')) {
-    const now = new Date();
-    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
-    enhancedArgs.startDate = lastMonth.toISOString().split('T')[0];
-    enhancedArgs.endDate = lastMonthEnd.toISOString().split('T')[0];
+    const dayBeforeThisMonth = daysAgo(Number(daysAgo().slice(8)));
+    Object.assign(enhancedArgs, monthRange(dayBeforeThisMonth.slice(0, 7)));
   } else if (lowerQuery.includes('this week')) {
-    const now = new Date();
-    const startOfWeek = new Date(now);
-    startOfWeek.setDate(now.getDate() - now.getDay());
-    enhancedArgs.startDate = startOfWeek.toISOString().split('T')[0];
-    enhancedArgs.endDate = now.toISOString().split('T')[0];
+    enhancedArgs.startDate = daysAgo(new Date().getDay()); // weeks start on Sunday
+    enhancedArgs.endDate = daysAgo();
   }
 
   // Extract amount ranges
@@ -69,11 +64,10 @@ export function parseNaturalLanguageQuery(query: string): any {
     }
   }
 
-  // Handle "largest" or "biggest" - sort by amount desc
-  if (lowerQuery.includes('largest') || lowerQuery.includes('biggest') || lowerQuery.includes('highest')) {
-    // Note: We'll need to sort results after fetching since GraphQL might not support this
+  // Monarch does the ordering, so this covers every match, not only one page
+  if (/largest|biggest|highest|\btop\s+\d/.test(lowerQuery)) {
     enhancedArgs._sortByAmount = 'desc';
-  } else if (lowerQuery.includes('smallest') || lowerQuery.includes('lowest')) {
+  } else if (/smallest|lowest/.test(lowerQuery)) {
     enhancedArgs._sortByAmount = 'asc';
   }
 
